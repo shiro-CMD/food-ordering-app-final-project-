@@ -1,0 +1,13 @@
+# Dependencies (re-installed by `npm ci` inside the Docker build)
+node_modules/
+
+# SECRETS - never commit
+.env
+.env.*
+!.env.example
+k8s/secrets.local.yaml
+*.pem
+*.key
+
+# Generated at runtime
+evidence/verification-*.txt.tmp

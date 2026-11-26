@@ -1,0 +1,12 @@
+# API GATEWAY - the Ingress sends '/api' (and api.<domain>) here. Internal ClusterIP only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: food-ordering
+  labels: {app: gateway, tier: gateway, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

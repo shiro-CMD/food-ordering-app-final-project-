@@ -1,0 +1,12 @@
+# ORDER - internal DNS name: order (port 8085). Load-balances across the 2 order Pods (round-robin by kube-proxy).
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+  namespace: food-ordering
+  labels: {app: order, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: order}
+  ports:
+    - {name: http, port: 8085, targetPort: http}

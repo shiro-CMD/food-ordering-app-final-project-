@@ -1,0 +1,18 @@
+# The four services that use the database may open outbound connections to the CLOUD database
+# (MongoDB Atlas listens on TCP 27017; shard hosts can use 27015-27017). Nothing else leaves the cluster.
+# Tighten later by replacing 0.0.0.0/0 with your Atlas cluster's IP addresses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cloud-database-egress
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: ["registration", "login", "menu", "order"]}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports:
+        - {protocol: TCP, port: 27015, endPort: 27017}

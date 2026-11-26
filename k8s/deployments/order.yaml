@@ -1,0 +1,92 @@
+# ORDER service: places/lists orders. Writes order events to the SHARED log volume.
+# 2 replicas; the 'order' Service load-balances them (this replaces the old Nginx upstream pool).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+  namespace: food-ordering
+  labels: {app: order, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # zero-downtime updates
+  selector:
+    matchLabels: {app: order}
+  template:
+    metadata:
+      labels: {app: order, tier: backend, app.kubernetes.io/part-of: food-ordering}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The hostPath folder is created by Kubernetes as root, but the app runs as uid 1000.
+        # This tiny init step makes the shared log folder writable for the app (idempotent).
+        - name: fix-log-permissions
+          image: busybox:1.37.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "chown 1000:1000 /var/log/app"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"], add: ["CHOWN"]}
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+          volumeMounts:
+            - {name: shared-logs, mountPath: /var/log/app}
+      containers:
+        - name: order
+          image: food-ordering/order:1.0.0           # built locally, see scripts/02-build-images.sh
+          imagePullPolicy: IfNotPresent               # use the image already inside Minikube
+          ports:
+            - {name: http, containerPort: 8085}
+          env:
+            - name: PORT
+              value: "8085"
+            - name: MONGO_URI                     # cloud database connection string (from the Secret)
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: MONGO_URI}
+            - name: MENU_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: MENU_URL}
+            - name: LOG_DIR
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: LOG_DIR}
+            - name: INSTANCE_ID                   # shown in the X-Served-By header: proves load balancing
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+          # STARTUP: give the app time to boot (and to reach the cloud database) before liveness starts
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 30
+          # LIVENESS: restart the container if the process stops answering (does NOT depend on the database)
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # READINESS: only receive traffic when the cloud database is connected
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 300m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: shared-logs, mountPath: /var/log/app}      # SHARED volume (same files seen by every Pod)
+      volumes:
+        - name: shared-logs
+          persistentVolumeClaim: {claimName: shared-logs-pvc}

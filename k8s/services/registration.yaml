@@ -1,0 +1,12 @@
+# REGISTRATION - internal DNS name: registration (port 8081). Only the gateway may call it (NetworkPolicy).
+apiVersion: v1
+kind: Service
+metadata:
+  name: registration
+  namespace: food-ordering
+  labels: {app: registration, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: registration}
+  ports:
+    - {name: http, port: 8081, targetPort: http}

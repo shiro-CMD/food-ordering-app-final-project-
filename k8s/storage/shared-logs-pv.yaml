@@ -1,0 +1,18 @@
+# PERSISTENT VOLUME: a 1Gi folder on the Minikube node that stays after Pods are deleted/restarted.
+# ReadWriteMany = many Pods may mount it read/write at the same time (they run on the same node in Minikube).
+# /data is one of the paths Minikube keeps across "minikube stop/start".
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shared-logs-pv
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: ["ReadWriteMany"]
+  persistentVolumeReclaimPolicy: Retain      # keep the log files even if the claim is deleted
+  storageClassName: shared-logs              # only claims asking for this class can bind to it
+  hostPath:
+    path: /data/food-ordering/logs
+    type: DirectoryOrCreate

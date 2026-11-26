@@ -1,0 +1,23 @@
+# NON-SECRET configuration shared by the services (injected as environment variables).
+# Service names are resolved by Kubernetes DNS: <service>.<namespace>.svc.cluster.local
+# (the short name works inside the same namespace).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: food-ordering
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+data:
+  # --- where the API Gateway forwards requests (internal cluster DNS names) ---
+  REGISTRATION_URL: "http://registration:8081"
+  LOGIN_URL: "http://login:8082"
+  MENU_URL: "http://menu:8083"
+  FRONTEND_URL: "http://frontend"            # static web UI; the gateway proxies the page so ALL client traffic passes through it
+  ORDER_URL: "http://order:8085"          # the "order" Service load-balances the order Pods (replaces the old Nginx LB)
+  # --- gateway behaviour ---
+  # Browser origins allowed to call the API with CORS (comma separated). The bundled UI is same-origin and needs none.
+  CORS_ORIGINS: "http://aupp.com,http://api.aupp.com"
+  PROXY_TIMEOUT_MS: "15000"
+  # --- shared log volume mount path (see storage/ and the Deployments) ---
+  LOG_DIR: "/var/log/app"

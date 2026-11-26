@@ -1,0 +1,52 @@
+# FRONTEND: static web UI served by Nginx (non-root, port 8080).
+# It has NO Ingress rule: the API Gateway proxies the page, so every client request enters through the gateway.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: food-ordering
+  labels: {app: frontend, tier: frontend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: frontend}
+  template:
+    metadata:
+      labels: {app: frontend, tier: frontend, app.kubernetes.io/part-of: food-ordering}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101                      # the "nginx" user inside nginx-unprivileged
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: frontend
+          image: food-ordering/frontend:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 15
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}  # nginx writes its pid file and temp files here
+      volumes:
+        - name: tmp
+          emptyDir: {}

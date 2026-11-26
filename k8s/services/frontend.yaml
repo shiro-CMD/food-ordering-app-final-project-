@@ -1,0 +1,12 @@
+# FRONTEND - internal only. The API Gateway fetches the web page from here. Service port 80 -> container port 8080.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: food-ordering
+  labels: {app: frontend, tier: frontend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: frontend}
+  ports:
+    - {name: http, port: 80, targetPort: http}

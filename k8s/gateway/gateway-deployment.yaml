@@ -1,0 +1,107 @@
+# API GATEWAY: the ONLY backend entry point. Checks JWT + role, then forwards to the services.
+# Writes its request log to the SHARED log volume too.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: food-ordering
+  labels: {app: gateway, tier: gateway, app.kubernetes.io/part-of: food-ordering}
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # zero-downtime updates
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway, tier: gateway, app.kubernetes.io/part-of: food-ordering}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The hostPath folder is created by Kubernetes as root, but the app runs as uid 1000.
+        # This tiny init step makes the shared log folder writable for the app (idempotent).
+        - name: fix-log-permissions
+          image: busybox:1.37.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "chown 1000:1000 /var/log/app"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"], add: ["CHOWN"]}
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+          volumeMounts:
+            - {name: shared-logs, mountPath: /var/log/app}
+      containers:
+        - name: gateway
+          image: food-ordering/gateway:1.0.0           # built locally, see scripts/02-build-images.sh
+          imagePullPolicy: IfNotPresent               # use the image already inside Minikube
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - name: PORT
+              value: "8080"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: JWT_SECRET}
+            - name: REGISTRATION_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: REGISTRATION_URL}
+            - name: LOGIN_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: LOGIN_URL}
+            - name: MENU_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: MENU_URL}
+            - name: ORDER_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: ORDER_URL}
+            - name: FRONTEND_URL
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: FRONTEND_URL}
+            - name: CORS_ORIGINS
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: CORS_ORIGINS}
+            - name: PROXY_TIMEOUT_MS
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: PROXY_TIMEOUT_MS}
+            - name: LOG_DIR
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: LOG_DIR}
+          # STARTUP: give the app time to boot (and to reach the cloud database) before liveness starts
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 30
+          # LIVENESS: restart the container if the process stops answering (does NOT depend on the database)
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # READINESS: only receive traffic once the gateway is configured and running
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 300m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: shared-logs, mountPath: /var/log/app}      # SHARED volume (same files seen by every Pod)
+      volumes:
+        - name: shared-logs
+          persistentVolumeClaim: {claimName: shared-logs-pvc}

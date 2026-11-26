@@ -1,0 +1,16 @@
+# PERSISTENT VOLUME CLAIM: how Pods "ask for" the storage above.
+# Writers: order Pods (orders.log) and gateway Pods (gateway-access.log). Reader: the log-viewer Pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-logs-pvc
+  namespace: food-ordering
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: shared-logs
+  volumeName: shared-logs-pv                 # bind to exactly this PV
+  resources:
+    requests:
+      storage: 1Gi

@@ -1,0 +1,10 @@
+# Everything lives in its own namespace so it can be created / deleted as one unit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: food-ordering
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+    # "baseline" blocks privileged pods; "restricted" only prints warnings (one init container runs as root, see storage/)
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted

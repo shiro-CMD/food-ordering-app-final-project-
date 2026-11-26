@@ -1,0 +1,62 @@
+# REGISTRATION service: creates accounts (talks to the cloud database).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registration
+  namespace: food-ordering
+  labels: {app: registration, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # zero-downtime updates
+  selector:
+    matchLabels: {app: registration}
+  template:
+    metadata:
+      labels: {app: registration, tier: backend, app.kubernetes.io/part-of: food-ordering}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: registration
+          image: food-ordering/registration:1.0.0           # built locally, see scripts/02-build-images.sh
+          imagePullPolicy: IfNotPresent               # use the image already inside Minikube
+          ports:
+            - {name: http, containerPort: 8081}
+          env:
+            - name: PORT
+              value: "8081"
+            - name: MONGO_URI                     # cloud database connection string (from the Secret)
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: MONGO_URI}
+            - name: ADMIN_KEY
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: ADMIN_KEY}
+          # STARTUP: give the app time to boot (and to reach the cloud database) before liveness starts
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 30
+          # LIVENESS: restart the container if the process stops answering (does NOT depend on the database)
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # READINESS: only receive traffic when the cloud database is connected
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 300m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}

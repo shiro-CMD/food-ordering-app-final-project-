@@ -1,0 +1,17 @@
+# Only the NGINX Ingress Controller (namespace "ingress-nginx") may reach the API GATEWAY - the single entry point.
+# The frontend is NOT reachable from the Ingress controller: the gateway fetches the web page for the client.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-controller-to-gateway
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: gateway}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - {protocol: TCP, port: 8080}

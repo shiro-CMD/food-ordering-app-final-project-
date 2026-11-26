@@ -1,0 +1,12 @@
+# MENU - internal DNS name: menu (port 8083). Called by the gateway AND by the order service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: menu
+  namespace: food-ordering
+  labels: {app: menu, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: menu}
+  ports:
+    - {name: http, port: 8083, targetPort: http}

@@ -1,0 +1,34 @@
+# OPTIONAL ALTERNATIVE - NOT applied by scripts/04-deploy.sh (only the files directly in k8s/ingress/ are applied).
+# Use it ONLY if your instructor wants the Ingress itself to fan out by URL path ("simple fanout"):
+#     aupp.com/api/...  -> gateway          aupp.com/  -> frontend (web page served directly, NOT through the gateway)
+# The default ingress.yaml is stricter: it sends everything through the API Gateway, as the guidelines require.
+# To switch:   kubectl delete -f k8s/ingress/ingress.yaml && kubectl apply -f k8s/ingress/alternatives/ingress-path-fanout.yaml
+#              kubectl apply -f k8s/networking/alternatives/allow-ingress-to-frontend.yaml   (let the controller reach the frontend)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: food-ordering-fanout
+  namespace: food-ordering
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: aupp.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service: {name: gateway, port: {number: 8080}}
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: frontend, port: {number: 80}}
+    - host: api.aupp.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: gateway, port: {number: 8080}}

@@ -1,0 +1,12 @@
+# LOGIN - internal DNS name: login (port 8082). Only the gateway may call it (NetworkPolicy).
+apiVersion: v1
+kind: Service
+metadata:
+  name: login
+  namespace: food-ordering
+  labels: {app: login, tier: backend, app.kubernetes.io/part-of: food-ordering}
+spec:
+  type: ClusterIP                  # internal only: NOT reachable from outside the cluster
+  selector: {app: login}
+  ports:
+    - {name: http, port: 8082, targetPort: http}

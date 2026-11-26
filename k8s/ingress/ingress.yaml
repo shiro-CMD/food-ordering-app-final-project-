@@ -1,0 +1,43 @@
+# INGRESS = the ONLY door into the cluster (HTTP on port 80 via the NGINX Ingress Controller).
+# EVERY client request - web page AND API - is sent to the API GATEWAY. Nothing else is exposed.
+#
+# FANOUT DNS / ROUTING
+#  1) DNS: the domain name(s) resolve to the Ingress IP (see scripts/05-configure-dns.sh, docs/FANOUT_DNS.md)
+#         aupp.com      -> <ingress IP>
+#         api.aupp.com  -> <ingress IP>
+#  2) HOSTNAME-BASED ROUTING (name-based virtual hosting): both host names share ONE IP and are matched by the Host header.
+#  3) FAN-OUT: the single entry point fans each request out to the right service:
+#         client -> aupp.com -> Ingress -> API Gateway --/              -> frontend      (web page)
+#                                                      --/api/register  -> registration
+#                                                      --/api/login     -> login
+#                                                      --/api/menu      -> menu
+#                                                      --/api/orders    -> order (x2 Pods)
+# frontend, registration, login, menu, order have NO Ingress rule and are ClusterIP: unreachable from outside.
+# (An alternative that fans out at the Ingress itself is in ingress/alternatives/ - NOT applied by default.)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: food-ordering-fanout
+  namespace: food-ordering
+  labels:
+    app.kubernetes.io/part-of: food-ordering
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"          # requests here are tiny JSON bodies
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+spec:
+  ingressClassName: nginx            # Minikube "ingress" addon = ingress-nginx
+  rules:
+    - host: aupp.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: gateway, port: {number: 8080}}
+    - host: api.aupp.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: gateway, port: {number: 8080}}

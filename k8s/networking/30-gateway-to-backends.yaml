@@ -1,0 +1,111 @@
+# The API GATEWAY is the only Pod allowed to talk to registration, login, menu, order and the frontend.
+# (+ the order service may call the menu service to look up prices.)
+# --- 1) the backends accept traffic only from the gateway ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backends-accept-from-gateway
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: ["registration", "login", "menu", "order"]}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: gateway}
+      ports:
+        - {protocol: TCP, port: 8081}
+        - {protocol: TCP, port: 8082}
+        - {protocol: TCP, port: 8083}
+        - {protocol: TCP, port: 8085}
+---
+# --- 2) the menu service additionally accepts the order service ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: menu-accepts-from-order
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: menu}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: order}
+      ports:
+        - {protocol: TCP, port: 8083}
+---
+# --- 3) the gateway may send traffic to the four backends ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-egress-to-backends
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: gateway}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: ["registration", "login", "menu", "order"]}
+      ports:
+        - {protocol: TCP, port: 8081}
+        - {protocol: TCP, port: 8082}
+        - {protocol: TCP, port: 8083}
+        - {protocol: TCP, port: 8085}
+---
+# --- 4) the order service may call the menu service ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-egress-to-menu
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: order}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: menu}
+      ports:
+        - {protocol: TCP, port: 8083}
+---
+# --- 5) the frontend (web UI) accepts traffic only from the gateway ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-accepts-from-gateway
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: frontend}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: gateway}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# --- 6) the gateway may fetch the web page from the frontend ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-egress-to-frontend
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: gateway}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: frontend}
+      ports:
+        - {protocol: TCP, port: 8080}

@@ -1,0 +1,11 @@
+# ZERO TRUST BASELINE: with no other policy, NO Pod in this namespace may receive or send any traffic.
+# The policies in the next files then open only the paths the application really needs.
+# (NetworkPolicies are only enforced by a CNI that supports them: start Minikube with --cni=calico.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: food-ordering
+spec:
+  podSelector: {}                  # every Pod in the namespace
+  policyTypes: ["Ingress", "Egress"]

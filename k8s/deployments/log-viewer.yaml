@@ -1,0 +1,40 @@
+# LOG VIEWER ("Container B" of the shared-storage demo).
+# A DIFFERENT Pod from the order/gateway Pods. It mounts the SAME PersistentVolumeClaim READ-ONLY and
+# streams the files they write. `kubectl logs deploy/log-viewer` therefore shows data written by other Pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-viewer
+  namespace: food-ordering
+  labels: {app: log-viewer, tier: tools, app.kubernetes.io/part-of: food-ordering}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: log-viewer}
+  template:
+    metadata:
+      labels: {app: log-viewer, tier: tools, app.kubernetes.io/part-of: food-ordering}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: viewer
+          image: busybox:1.37.0
+          imagePullPolicy: IfNotPresent
+          # -F keeps waiting if a file does not exist yet; -n +1 prints each file from its first line
+          command: ["tail", "-n", "+1", "-F", "/var/log/app/orders.log", "/var/log/app/gateway-access.log"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: shared-logs, mountPath: /var/log/app, readOnly: true}   # read-only!
+      volumes:
+        - name: shared-logs
+          persistentVolumeClaim: {claimName: shared-logs-pvc, readOnly: true}

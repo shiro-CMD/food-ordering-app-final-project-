@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AUPP Food Ordering</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>AUPP Food Ordering</h1>
+    <div class="right">
+      <span id="status" class="pill">checking...</span>
+      <span id="who"></span>
+      <button id="logout" class="hidden">Log out</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="notice" class="notice hidden" role="status"></p>
+
+    <!-- Logged-out view -->
+    <section id="auth">
+      <div class="card">
+        <h2>Log in</h2>
+        <form id="login-form">
+          <label>Email <input name="email" type="email" required autocomplete="username"></label>
+          <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+          <button type="submit">Log in</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Register</h2>
+        <form id="register-form">
+          <label>Name <input name="name" required></label>
+          <label>Email <input name="email" type="email" required autocomplete="username"></label>
+          <label>Password (min 6) <input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+          <label>Role
+            <select name="role"><option value="CUSTOMER">Customer</option><option value="ADMIN">Admin</option></select>
+          </label>
+          <label id="adminkey-row" class="hidden">Admin key <input name="adminKey" type="password" autocomplete="off"></label>
+          <button type="submit">Create account</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Logged-in view -->
+    <section id="app" class="hidden">
+      <div class="card">
+        <h2>Menu</h2>
+        <div id="menu-list" class="grid"></div>
+      </div>
+
+      <div id="admin-menu" class="card hidden">
+        <h2 id="menu-form-title">Add menu item (admin)</h2>
+        <form id="menu-form">
+          <input type="hidden" name="id">
+          <label>Name <input name="name" required></label>
+          <label>Description <input name="description"></label>
+          <label>Price <input name="price" type="number" min="0" step="0.01" required></label>
+          <label>Category <input name="category" placeholder="General"></label>
+          <label class="inline"><input name="available" type="checkbox" checked> Available</label>
+          <button type="submit">Save</button>
+          <button type="button" id="menu-cancel" class="secondary">Clear</button>
+        </form>
+      </div>
+
+      <div id="cart-card" class="card hidden">
+        <h2>Your cart</h2>
+        <ul id="cart-list"></ul>
+        <p>Total: <strong id="cart-total">0.00</strong></p>
+        <button id="place-order">Place order</button>
+      </div>
+
+      <div class="card">
+        <h2 id="orders-title">Orders</h2>
+        <div id="orders-list"></div>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

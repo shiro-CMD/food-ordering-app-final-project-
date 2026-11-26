@@ -1,0 +1,514 @@
+==============================================================================
+ FOOD ORDERING - KUBERNETES VERIFICATION      Thu Nov 26 18:23:22 +07 2026
+ cluster: minikube   domain: aupp.com
+==============================================================================
+------------------------------------------------------------------------------
+TEST A1: All Pods reach Running and fully Ready
+COMMAND : K get pods -o wide
+EXPECTED: every Pod Running with READY n/n
+ACTUAL  :
+    NAME                           READY   STATUS    RESTARTS   AGE     IP               NODE       NOMINATED NODE   READINESS GATES
+    frontend-85b8f48d5-9r82b       1/1     Running   0          20m     10.244.120.84    minikube   <none>           <none>
+    frontend-85b8f48d5-c7vl5       1/1     Running   0          20m     10.244.120.91    minikube   <none>           <none>
+    gateway-547497c5bc-4wg5r       1/1     Running   0          15m     10.244.120.93    minikube   <none>           <none>
+    gateway-547497c5bc-dxx5v       1/1     Running   0          15m     10.244.120.94    minikube   <none>           <none>
+    log-viewer-dbdc8f764-5w9nc     1/1     Running   0          20m     10.244.120.89    minikube   <none>           <none>
+    login-779cf84786-bl2d9         1/1     Running   0          4m16s   10.244.120.99    minikube   <none>           <none>
+    login-779cf84786-xhvn2         1/1     Running   0          4m12s   10.244.120.103   minikube   <none>           <none>
+    menu-7d5bfbc8cb-qwk5m          1/1     Running   0          4m12s   10.244.120.105   minikube   <none>           <none>
+    menu-7d5bfbc8cb-tw244          1/1     Running   0          4m16s   10.244.120.100   minikube   <none>           <none>
+    order-795d6889dd-c8pnj         1/1     Running   0          4m12s   10.244.120.104   minikube   <none>           <none>
+    order-795d6889dd-hh2zq         1/1     Running   0          4m16s   10.244.120.101   minikube   <none>           <none>
+    registration-c6ccbf754-jp8qt   1/1     Running   0          4m16s   10.244.120.102   minikube   <none>           <none>
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST A2: All Deployments become Available
+COMMAND : K get deploy -o custom-columns=NAME:.metadata.name,DESIRED:.spec.replicas,AVAILABLE:.status.availableReplicas --no-headers
+EXPECTED: AVAILABLE equals DESIRED for all 7 Deployments
+ACTUAL  :
+    frontend       2     2
+    gateway        2     2
+    log-viewer     1     1
+    login          2     2
+    menu           2     2
+    order          2     2
+    registration   1     1
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST A3: Kubernetes Services exist and are internal only (no NodePort / LoadBalancer)
+COMMAND : K get svc -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORT:.spec.ports[0].port,TARGET:.spec.ports[0].targetPort --no-headers
+EXPECTED: 6 Services, all ClusterIP
+ACTUAL  :
+    frontend       ClusterIP   80     http
+    gateway        ClusterIP   8080   http
+    login          ClusterIP   8082   http
+    menu           ClusterIP   8083   http
+    order          ClusterIP   8085   http
+    registration   ClusterIP   8081   http
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST A4: ConfigMap holds config; Secret holds credentials
+COMMAND : K get configmap app-config -o jsonpath='{.data}';
+          echo;
+          echo "secret keys (values hidden):";
+          K get secret app-secrets -o jsonpath='{.data}' | python3 -c "import sys,json;print(sorted(json.load(sys.stdin).keys()))"
+EXPECTED: ConfigMap has service URLs; Secret has MONGO_URI, JWT_SECRET, ADMIN_KEY
+ACTUAL  :
+    {"CORS_ORIGINS":"http://aupp.com,http://api.aupp.com","FRONTEND_URL":"http://frontend","LOGIN_URL":"http://login:8082","LOG_DIR":"/var/log/app","MENU_URL":"http://menu:8083","ORDER_URL":"http://order:8085","PROXY_TIMEOUT_MS":"15000","REGISTRATION_URL":"http://registration:8081"}
+    secret keys (values hidden):
+    ['ADMIN_KEY', 'JWT_SECRET', 'MONGO_URI']
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST A5: Readiness + liveness probes and resource requests/limits are configured
+COMMAND : K get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" readiness="}{.spec.template.spec.containers[0].readinessProbe.httpGet.path}{" liveness="}{.spec.template.spec.containers[0].livenessProbe.httpGet.path}{" cpu-req="}{.spec.template.spec.containers[0].resources.requests.cpu}{" mem-limit="}{.spec.template.spec.containers[0].resources.limits.memory}{"\n"}{end}'
+EXPECTED: every Deployment (except log-viewer probes) shows paths and limits
+ACTUAL  :
+    frontend readiness=/healthz liveness=/healthz cpu-req=10m mem-limit=64Mi
+    gateway readiness=/ready liveness=/health cpu-req=50m mem-limit=256Mi
+    log-viewer readiness= liveness= cpu-req=5m mem-limit=32Mi
+    login readiness=/ready liveness=/health cpu-req=50m mem-limit=256Mi
+    menu readiness=/ready liveness=/health cpu-req=50m mem-limit=256Mi
+    order readiness=/ready liveness=/health cpu-req=50m mem-limit=256Mi
+    registration readiness=/ready liveness=/health cpu-req=50m mem-limit=256Mi
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST A6: Ingress sends BOTH host names to the API Gateway only
+COMMAND : K get ingress food-ordering-fanout;
+          K describe ingress food-ordering-fanout | sed -n '/Rules:/,/Annotations:/p'
+EXPECTED: aupp.com and api.aupp.com -> gateway:8080; no other backend
+ACTUAL  :
+    NAME                   CLASS   HOSTS                   ADDRESS        PORTS   AGE
+    food-ordering-fanout   nginx   aupp.com,api.aupp.com   192.168.49.2   80      86m
+    Rules:
+      Host          Path  Backends
+      ----          ----  --------
+      aupp.com      
+                    /   gateway:8080 (10.244.120.93:8080,10.244.120.94:8080)
+      api.aupp.com  
+                    /   gateway:8080 (10.244.120.93:8080,10.244.120.94:8080)
+    Annotations:    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST B1: Fanout DNS: both host names resolve
+COMMAND : python3 -c "import socket;[print(h,'->',socket.gethostbyname(h)) for h in ('$DOMAIN','api.$DOMAIN')]"
+EXPECTED: aupp.com and api.aupp.com resolve to an IP
+ACTUAL  :
+    aupp.com -> 127.0.0.1
+    api.aupp.com -> 127.0.0.1
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST B2: Web UI is served through the domain AND passes through the API Gateway
+COMMAND : curl -s -m 15 -o /dev/null -w 'HTTP %{http_code}\n' "$BASE/";
+          curl -s -m 15 "$BASE/" | grep -o '<title>.*</title>';
+          echo -n "added by the gateway -> ";
+          curl -s -m 15 -I "$BASE/" | tr -d '\r' | grep -i '^x-request-id'
+EXPECTED: HTTP 200, page title, and an X-Request-Id header that only the gateway adds
+ACTUAL  :
+    HTTP 200
+    <title>AUPP Food Ordering</title>
+    added by the gateway -> X-Request-Id: 77e35c51-bc28-4440-bc96-e690fd3028ab
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST B3: API Gateway reachable through the domain (fanout path /api)
+COMMAND : curl -s -m 15 -i "$BASE/api/status"
+EXPECTED: HTTP 200 and all 4 backend services up
+ACTUAL  :
+    HTTP/1.1 200 OK
+    Date: Thu, 26 Nov 2026 11:23:23 GMT
+    Content-Type: application/json; charset=utf-8
+    Content-Length: 101
+    Connection: keep-alive
+    X-Request-Id: 79ac09fb-96f3-4fed-a692-e361618a5149
+    ETag: W/"65-xgPPx3Wwg2wN9K3v1jK8kFVaYPk"
+    
+    {"gateway":"up","status":"ok","services":{"registration":"up","login":"up","menu":"up","order":"up"}}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST B4: Name-based virtual host api.aupp.com also reaches the gateway
+COMMAND : curl -s -m 15 -i "$APIHOST/api/status"
+EXPECTED: HTTP 200 and status ok
+ACTUAL  :
+    HTTP/1.1 200 OK
+    Date: Thu, 26 Nov 2026 11:23:23 GMT
+    Content-Type: application/json; charset=utf-8
+    Content-Length: 101
+    Connection: keep-alive
+    X-Request-Id: bf9056e8-1b99-43c8-84bf-fc5455be80e8
+    ETag: W/"65-HM4SXOxmuI3WoGL990vFHQwlgxo"
+    
+    {"gateway":"up","status":"ok","services":{"registration":"up","login":"up","order":"up","menu":"up"}}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST C1: The database in use is a CLOUD host (credentials masked)
+COMMAND : K get secret app-secrets -o jsonpath='{.data.MONGO_URI}' | python3 -c "import sys,base64,re;u=base64.b64decode(sys.stdin.read()).decode();print(re.sub(r'(mongodb(\+srv)?://)[^@]*@',r'\1***:***@',u).split('?')[0])"
+EXPECTED: host ends with mongodb.net (MongoDB Atlas)
+ACTUAL  :
+    mongodb://***:***@ac-lfacr9d-shard-00-00.nv61dq8.mongodb.net:27017,ac-lfacr9d-shard-00-01.nv61dq8.mongodb.net:27017,ac-lfacr9d-shard-00-02.nv61dq8.mongodb.net:27017/foodapp
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST C2: NO database runs inside the cluster
+COMMAND : kubectl get pods,deploy,statefulset,svc -A -o name | grep -iE 'mongo|mysql|postgres|mariadb|redis' || echo "none found"
+EXPECTED: no mongo/mysql/postgres Pods, Deployments, StatefulSets or Services
+ACTUAL  :
+    none found
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST C3: Every database-backed service logged a successful MongoDB connection
+COMMAND : for s in registration login menu order;
+          do
+              echo "[$s] $(K logs deploy/$s --tail=200 | grep -m1 'MongoDB connected')";
+          done
+EXPECTED: 4 lines containing 'MongoDB connected'
+ACTUAL  :
+    [registration] [registration] MongoDB connected (db="foodapp")
+    Found 2 pods, using pod/login-779cf84786-bl2d9
+    [login] [login] MongoDB connected (db="foodapp")
+    Found 2 pods, using pod/menu-7d5bfbc8cb-tw244
+    [menu] [menu] MongoDB connected (db="foodapp")
+    Found 2 pods, using pod/order-795d6889dd-hh2zq
+    Defaulted container "order" out of: order, fix-log-permissions (init)
+    [order] [order] MongoDB connected (db="foodapp")
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST C4: Each service's /ready endpoint reports database=connected
+COMMAND : for p in registration:8081 login:8082 menu:8083 order:8085;
+          do
+              printf "%s: " "${p%%:*}";
+              K exec deploy/gateway -- wget -qO- -T 5 "http://$p/ready";
+              echo;
+          done
+EXPECTED: 4 x {status:ready, database:connected}
+ACTUAL  :
+    registration: Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ready","service":"registration","database":"connected"}
+    login: Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ready","service":"login","database":"connected"}
+    menu: Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ready","service":"menu","database":"connected"}
+    order: Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ready","service":"order","instance":"order-795d6889dd-c8pnj","database":"connected"}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D1: CREATE user: register an ADMIN (needs ADMIN_KEY from .env)
+COMMAND : call POST /api/register "" "{\"name\":\"Admin\",\"email\":\"$ADM_EMAIL\",\"password\":\"$PW\",\"role\":\"ADMIN\",\"adminKey\":\"$ADMIN_KEY\"}"
+EXPECTED: HTTP 201, role ADMIN, no password in reply
+ACTUAL  :
+    {"id":"6b0816ac8d2d31e7b592beba","name":"Admin","email":"admin1795692202@example.com","role":"ADMIN"}
+    201
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D2: CREATE user: register a CUSTOMER
+COMMAND : call POST /api/register "" "{\"name\":\"Customer\",\"email\":\"$CUS_EMAIL\",\"password\":\"$PW\"}"
+EXPECTED: HTTP 201, role CUSTOMER
+ACTUAL  :
+    {"id":"6b0816ac8d2d31e7b592bebd","name":"Customer","email":"cust1795692202@example.com","role":"CUSTOMER"}
+    201
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D3: Login returns JWTs; wrong password is rejected
+COMMAND : echo "admin token : ${ADM:0:12}...(${#ADM} chars)";
+          echo "customer tok: ${CUS:0:12}...(${#CUS} chars)";
+          call POST /api/login "" "{\"email\":\"$CUS_EMAIL\",\"password\":\"wrong-password\"}" | code
+EXPECTED: two tokens, then HTTP 401 for the wrong password
+ACTUAL  :
+    admin token : eyJhbGciOiJI...(196 chars)
+    customer tok: eyJhbGciOiJI...(200 chars)
+    401
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D4: Gateway security: no token=401, customer can read menu=200, customer cannot create=403
+COMMAND : call GET /api/menu "" | code;
+          call GET /api/menu "$CUS" | code;
+          call POST /api/menu "$CUS" '{"name":"x","price":1}' | code
+EXPECTED: 401 / 200 / 403
+ACTUAL  :
+    401200403
+RESULT  : FAIL
+------------------------------------------------------------------------------
+TEST D5: MENU CREATE (cloud DB write)
+COMMAND : R=$(call POST /api/menu "$ADM" '{"name":"Verify Pizza","description":"test item","price":9.5,"category":"Test"}');
+          echo "$R" | body | jget "['_id']" > "$TMP/item";
+          echo "$R"
+EXPECTED: HTTP 201 and an _id
+ACTUAL  :
+    {"name":"Verify Pizza","description":"test item","price":9.5,"category":"Test","available":true,"_id":"6b0816ae860786021197d9d6","createdAt":"2026-11-26T11:23:26.073Z","updatedAt":"2026-11-26T11:23:26.073Z","__v":0}
+    201
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D6: MENU READ (cloud DB read)
+COMMAND : call GET "/api/menu/$(ITEM)" "$CUS"
+EXPECTED: HTTP 200 and name Verify Pizza
+ACTUAL  :
+    {"_id":"6b0816ae860786021197d9d6","name":"Verify Pizza","description":"test item","price":9.5,"category":"Test","available":true,"createdAt":"2026-11-26T11:23:26.073Z","updatedAt":"2026-11-26T11:23:26.073Z","__v":0}
+    200
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D7: MENU UPDATE
+COMMAND : call PUT "/api/menu/$(ITEM)" "$ADM" '{"price":11}'
+EXPECTED: HTTP 200 and price 11
+ACTUAL  :
+    {"_id":"6b0816ae860786021197d9d6","name":"Verify Pizza","description":"test item","price":11,"category":"Test","available":true,"createdAt":"2026-11-26T11:23:26.073Z","updatedAt":"2026-11-26T11:23:26.354Z","__v":0}
+    200
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D8: ORDER CREATE: order-service -> menu-service call (price taken from menu: 11 x 2)
+COMMAND : R=$(call POST /api/orders "$CUS" "{\"items\":[{\"menuItemId\":\"$(ITEM)\",\"qty\":2}]}");
+          echo "$R" | body | jget "['_id']" > "$TMP/order";
+          echo "$R"
+EXPECTED: HTTP 201, total 22
+ACTUAL  :
+    {"userId":"6b0816ac8d2d31e7b592bebd","items":[{"menuItemId":"6b0816ae860786021197d9d6","name":"Verify Pizza","price":11,"qty":2,"_id":"6b0816ae10adba3ff440be28"}],"total":22,"status":"PLACED","_id":"6b0816ae10adba3ff440be27","createdAt":"2026-11-26T11:23:26.585Z","updatedAt":"2026-11-26T11:23:26.585Z","__v":0}
+    201
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D9: ORDER READ: customer sees own, admin sees all, customer cannot see all
+COMMAND : call GET /api/orders/my "$CUS" | code;
+          call GET /api/orders "$ADM" | code;
+          call GET /api/orders "$CUS" | code
+EXPECTED: 200 / 200 / 403
+ACTUAL  :
+    200200403
+RESULT  : FAIL
+------------------------------------------------------------------------------
+TEST D10: ORDER UPDATE (admin sets status)
+COMMAND : call PUT "/api/orders/$(ORD)/status" "$ADM" '{"status":"PREPARING"}'
+EXPECTED: HTTP 200, status PREPARING
+ACTUAL  :
+    {"_id":"6b0816ae10adba3ff440be27","userId":"6b0816ac8d2d31e7b592bebd","items":[{"menuItemId":"6b0816ae860786021197d9d6","name":"Verify Pizza","price":11,"qty":2,"_id":"6b0816ae10adba3ff440be28"}],"total":22,"status":"PREPARING","createdAt":"2026-11-26T11:23:26.585Z","updatedAt":"2026-11-26T11:23:26.993Z","__v":0}
+    200
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D11: Load balancing: the 'order' Service spreads requests over its 2 Pods
+COMMAND : for i in 1 2 3 4 5 6 7 8 9 10;
+          do
+              curl -s -m 15 -o /dev/null -D - -H "Authorization: Bearer $CUS" "$BASE/api/orders/my" | tr -d '\r' | grep -i '^x-served-by';
+          done | sort | uniq -c
+EXPECTED: at least 2 different X-Served-By values
+ACTUAL  :
+       5 x-served-by: order-795d6889dd-c8pnj:8085
+       5 x-served-by: order-795d6889dd-hh2zq:8085
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D12: CORS preflight from the allowed origin
+COMMAND : curl -s -m 15 -i -X OPTIONS -H "Origin: http://$DOMAIN" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,content-type' "$APIHOST/api/menu" | tr -d '\r' | grep -iE '^HTTP|access-control-allow-(origin|methods|headers)'
+EXPECTED: HTTP 204 + Access-Control-Allow-Origin
+ACTUAL  :
+    HTTP/1.1 204 No Content
+    Access-Control-Allow-Origin: http://aupp.com
+    Access-Control-Allow-Methods: GET,POST,PUT,DELETE,OPTIONS
+    Access-Control-Allow-Headers: Authorization, Content-Type
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST D13: Gateway request logging (JSON line per request, no tokens)
+COMMAND : K logs deploy/gateway --tail=200 | grep '"/api/' | tail -n 3
+EXPECTED: JSON lines with method, path, status, ms
+ACTUAL  :
+    Found 2 pods, using pod/gateway-547497c5bc-4wg5r
+    Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"ts":"2026-11-26T11:23:27.762Z","id":"54dc304e-97d1-48e0-ad3a-08e9853059f2","method":"GET","path":"/api/orders/my","status":200,"ms":139.6,"ip":"10.244.120.64","servedBy":"order-795d6889dd-c8pnj:8085"}
+    {"ts":"2026-11-26T11:23:27.862Z","id":"a6dab754-ecd9-491c-bf00-3c1392ee4ab6","method":"GET","path":"/api/orders/my","status":200,"ms":83.2,"ip":"10.244.120.64","servedBy":"order-795d6889dd-c8pnj:8085"}
+    {"ts":"2026-11-26T11:23:28.077Z","id":"822ffb6b-044e-43db-abad-a6907c163287","method":"GET","path":"/api/orders/my","status":200,"ms":58.5,"ip":"10.244.120.64","servedBy":"order-795d6889dd-hh2zq:8085"}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST E1: Clients cannot reach a microservice path directly through the Ingress
+COMMAND : for u in "$BASE/menu" "$BASE/orders" "$APIHOST/menu";
+          do
+              printf "GET %-28s -> " "$u";
+              curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$u";
+          done;
+          printf "GET %-28s -> " "$BASE/api/menu (no token)";
+          curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$BASE/api/menu"
+EXPECTED: /menu /orders on both hosts = 404 (not routed); /api/menu without token = 401
+ACTUAL  :
+    GET http://aupp.com/menu         -> 404
+    GET http://aupp.com/orders       -> 404
+    GET http://api.aupp.com/menu     -> 404
+    GET http://aupp.com/api/menu (no token) -> 401
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST E2: NetworkPolicy: a random Pod in the namespace CANNOT call the menu service
+COMMAND : kubectl -n "$NS" run intruder --rm -i --restart=Never --image=busybox:1.37.0 --labels=app=intruder --command -- wget -T 6 -qO- http://menu:8083/health 2>&1 | grep -v "^If you don't see\|pod \"intruder\" deleted\|Warning\|would violate\|allowPrivilege\|unrestricted\|runAsNonRoot\|seccomp";
+          echo "exit=${PIPESTATUS[0]}"
+EXPECTED: wget: download timed out (the request is dropped by the NetworkPolicy), no JSON
+ACTUAL  :
+    All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+    wget: download timed out
+    pod food-ordering/intruder terminated (Error)
+    exit=1
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST E3: Positive control: allowed paths work via Kubernetes DNS (gateway->services, order->menu)
+COMMAND : echo -n "gateway Pod -> menu:   ";
+          K exec deploy/gateway -- wget -qO- -T 6 http://menu:8083/health;
+          echo;
+          echo -n "order Pod   -> menu:   ";
+          K exec deploy/order -- wget -qO- -T 6 http://menu:8083/health;
+          echo;
+          echo -n "gateway Pod -> login:  ";
+          K exec deploy/gateway -- wget -qO- -T 6 http://login:8082/health;
+          echo
+EXPECTED: 3 x {status:ok}
+ACTUAL  :
+    gateway Pod -> menu:   Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ok","service":"menu"}
+    order Pod   -> menu:   Defaulted container "order" out of: order, fix-log-permissions (init)
+    {"status":"ok","service":"menu"}
+    gateway Pod -> login:  Defaulted container "gateway" out of: gateway, fix-log-permissions (init)
+    {"status":"ok","service":"login"}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST E4: NetworkPolicies are applied
+COMMAND : K get networkpolicy
+EXPECTED: default-deny-all + allow policies listed
+ACTUAL  :
+    NAME                                  POD-SELECTOR                             AGE
+    allow-cloud-database-egress           app in (login,menu,order,registration)   86m
+    allow-dns-egress                      <none>                                   86m
+    allow-ingress-controller-to-gateway   app=gateway                              86m
+    backends-accept-from-gateway          app in (login,menu,order,registration)   86m
+    default-deny-all                      <none>                                   86m
+    frontend-accepts-from-gateway         app=frontend                             86m
+    gateway-egress-to-backends            app=gateway                              86m
+    gateway-egress-to-frontend            app=gateway                              86m
+    menu-accepts-from-order               app=menu                                 86m
+    order-egress-to-menu                  app=order                                86m
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST E5: The Ingress exposes ONLY the gateway (frontend and all microservices are internal)
+COMMAND : K get ingress -o jsonpath='{range .items[*].spec.rules[*].http.paths[*]}{.backend.service.name}{"\n"}{end}' | sort | uniq -c;
+          echo "Service types:";
+          K get svc -o custom-columns=NAME:.metadata.name,TYPE:.spec.type --no-headers | tr -s ' ' | tr '\n' ';';
+          echo
+EXPECTED: only 'gateway' as a backend; every Service is ClusterIP
+ACTUAL  :
+       2 gateway
+    Service types:
+    frontend ClusterIP;gateway ClusterIP;login ClusterIP;menu ClusterIP;order ClusterIP;registration ClusterIP;
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST F1: PersistentVolume and PersistentVolumeClaim are Bound (ReadWriteMany)
+COMMAND : kubectl get pv shared-logs-pv;
+          K get pvc shared-logs-pvc
+EXPECTED: both Bound, RWX
+ACTUAL  :
+    NAME             CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                           STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+    shared-logs-pv   1Gi        RWX            Retain           Bound    food-ordering/shared-logs-pvc   shared-logs    <unset>                          86m
+    NAME              STATUS   VOLUME           CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+    shared-logs-pvc   Bound    shared-logs-pv   1Gi        RWX            shared-logs    <unset>                 86m
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST F2: Container A (order Pod) writes a file into the shared volume
+COMMAND : W=$(K get pod -l app=order -o jsonpath='{.items[0].metadata.name}');
+          echo "Container A = $W";
+          K exec "$W" -- sh -c 'echo "verify: written by $(hostname) at $(date -u +%FT%TZ)" >> /var/log/app/shared-test.txt' && echo "written"
+EXPECTED: 'written'
+ACTUAL  :
+    Container A = order-795d6889dd-c8pnj
+    Defaulted container "order" out of: order, fix-log-permissions (init)
+    written
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST F3: Container B (a DIFFERENT Pod) reads the same file
+COMMAND : R=$(K get pod -l app=log-viewer -o jsonpath='{.items[0].metadata.name}');
+          echo "Container B = $R";
+          K exec "$R" -- cat /var/log/app/shared-test.txt
+EXPECTED: the line written by A
+ACTUAL  :
+    Container B = log-viewer-dbdc8f764-5w9nc
+    verify: written by order-795d6889dd-c8pnj at 2026-11-26T11:23:37Z
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST F4: BOTH order Pods see the same shared file
+COMMAND : for p in $(K get pod -l app=order -o name);
+          do
+              echo "$p: $(K exec $p -- tail -n1 /var/log/app/shared-test.txt)";
+          done
+EXPECTED: identical last line from each order Pod
+ACTUAL  :
+    Defaulted container "order" out of: order, fix-log-permissions (init)
+    pod/order-795d6889dd-c8pnj: verify: written by order-795d6889dd-c8pnj at 2026-11-26T11:23:37Z
+    Defaulted container "order" out of: order, fix-log-permissions (init)
+    pod/order-795d6889dd-hh2zq: verify: written by order-795d6889dd-c8pnj at 2026-11-26T11:23:37Z
+RESULT  : FAIL
+------------------------------------------------------------------------------
+TEST F5: The reader mounts the volume read-only
+COMMAND : K exec deploy/log-viewer -- sh -c 'echo x >> /var/log/app/shared-test.txt' 2>&1
+EXPECTED: write fails: Read-only file system
+ACTUAL  :
+    sh: can't create /var/log/app/shared-test.txt: Read-only file system
+    command terminated with exit code 1
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST F6: Real application logs (order + gateway) are written to and read from the volume
+COMMAND : K exec deploy/log-viewer -- sh -c 'echo "orders.log ORDER_CREATED lines: $(grep -c ORDER_CREATED /var/log/app/orders.log)"; echo "gateway-access.log lines: $(wc -l < /var/log/app/gateway-access.log)"; tail -n 2 /var/log/app/orders.log'
+EXPECTED: ORDER_CREATED >= 1 and gateway log lines > 0
+ACTUAL  :
+    orders.log ORDER_CREATED lines: 1
+    gateway-access.log lines: 42
+    {"ts":"2026-11-26T11:23:26.715Z","instance":"order-795d6889dd-hh2zq","event":"ORDER_CREATED","orderId":"6b0816ae10adba3ff440be27","userId":"6b0816ac8d2d31e7b592bebd","total":22,"lines":1}
+    {"ts":"2026-11-26T11:23:27.055Z","instance":"order-795d6889dd-hh2zq","event":"ORDER_STATUS_UPDATED","orderId":"6b0816ae10adba3ff440be27","status":"PREPARING"}
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST G1: Shared data survives Pod restarts
+COMMAND : K delete pod -l 'app in (order,log-viewer)' --wait=true > /dev/null;
+          K rollout status deploy/order --timeout=180s > /dev/null;
+          K rollout status deploy/log-viewer --timeout=180s > /dev/null;
+          echo "Pods recreated:";
+          K get pods -l 'app in (order,log-viewer)' --no-headers | awk '{print $1, $3}';
+          K exec deploy/log-viewer -- cat /var/log/app/shared-test.txt
+EXPECTED: new Pods; the file written earlier is still readable
+ACTUAL  :
+    Pods recreated:
+    log-viewer-dbdc8f764-rvpt6 Running
+    order-795d6889dd-rzpsq Running
+    order-795d6889dd-x6gpp Running
+    verify: written by order-795d6889dd-c8pnj at 2026-11-26T11:23:37Z
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST G2: Application keeps working after the gateway Pods are killed (and cloud data is still there)
+COMMAND : K delete pod -l app=gateway --wait=true > /dev/null;
+          K rollout status deploy/gateway --timeout=180s > /dev/null;
+          for i in $(seq 1 30);
+          do
+              curl -s -m 5 "$BASE/api/status" | grep -q '"status":"ok"' && break;
+              sleep 2;
+          done;
+          call GET /api/status | code;
+          call GET "/api/menu/$(ITEM)" "$CUS" | grep -E "Verify Pizza|^[0-9]{3}$" | tr '\n' ' '
+EXPECTED: status 200 and the menu item created earlier still exists
+ACTUAL  :
+    200{"_id":"6b0816ae860786021197d9d6","name":"Verify Pizza","description":"test item","price":11,"category":"Test","available":true,"createdAt":"2026-11-26T11:23:26.073Z","updatedAt":"2026-11-26T11:23:26.354Z","__v":0} 200 
+RESULT  : PASS
+------------------------------------------------------------------------------
+TEST G3: Graceful failure when the Menu service is down
+COMMAND : K scale deploy/menu --replicas=0 > /dev/null;
+          sleep 8;
+          echo -n "POST order: ";
+          call POST /api/orders "$CUS" "{\"items\":[{\"menuItemId\":\"$(ITEM)\",\"qty\":1}]}" | tr '\n' ' ';
+          echo;
+          echo -n "GET menu  : ";
+          call GET /api/menu "$CUS" | tr '\n' ' ';
+          echo;
+          K scale deploy/menu --replicas=2 > /dev/null;
+          K rollout status deploy/menu --timeout=180s > /dev/null;
+          echo "menu restored"
+EXPECTED: orders: 503 'Menu service unavailable'; menu via gateway: 502 JSON (no crash)
+ACTUAL  :
+    POST order: {"message":"Menu service unavailable, please retry shortly"} 503
+    GET menu  :  000
+    menu restored
+RESULT  : FAIL
+------------------------------------------------------------------------------
+TEST G4: DELETE (CRUD): remove the test order and menu item
+COMMAND : call DELETE "/api/orders/$(ORD)" "$ADM" | code;
+          call DELETE "/api/menu/$(ITEM)" "$ADM" | code;
+          call GET "/api/menu/$(ITEM)" "$ADM" | code
+EXPECTED: 200 / 200 / 404
+ACTUAL  :
+    200200404
+RESULT  : FAIL
+==============================================================================
+ SUMMARY: 37 passed, 5 failed
+ FAILED TESTS: D4 D9 F4 G3 G4  (see TROUBLESHOOTING in README.md)
+ Evidence saved to: /Users/hong/Downloads/final project cld/midterm food ordering 2/evidence/verification-20261126-182322.txt
+==============================================================================

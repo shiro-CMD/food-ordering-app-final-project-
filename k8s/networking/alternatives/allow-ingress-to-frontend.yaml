@@ -1,0 +1,16 @@
+# OPTIONAL - only needed with ingress/alternatives/ingress-path-fanout.yaml (not applied by default).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-controller-to-frontend
+  namespace: food-ordering
+spec:
+  podSelector:
+    matchLabels: {app: frontend}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - {protocol: TCP, port: 8080}
